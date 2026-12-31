@@ -1,2 +1,2 @@
 # CrossingMeasuring
-Gamified drill training for crossing calculations: separation and closest point of approach (CPA) of two crossing aircraft
+Gamified drill training for measuring crossings: find the closest point of approach (CPA) of two crossing aircraft on their speed vectors

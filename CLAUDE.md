@@ -4,11 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**CrossingMeasuring** is a gamified drill trainer for **crossing calculations**. It shows two aircraft at the same flight level whose tracks cross, each with a groundspeed. The student measures to the crossing point with range bearing lines (RB lines), calculates the separation, and corrects it for the crossing angle to get the closest point of approach (CPA).
+**CrossingMeasuring** is a gamified drill trainer for **measuring crossings**. The left side of the screen shows a simplified radar picture with two aircraft at the same flight level whose tracks cross, each with a groundspeed and a speed vector. The student sets the vector length, finds the spots on both vectors where the aircraft are closest to each other, measures between them and reads the closest point of approach (CPA). The right side holds the session controls, feedback and gamification, similar to the Ratecalculator.
 
 **Deliverable**: `src/crossingmeasuring.html` (still to be created), one standalone HTML file that runs by opening it in a browser. No server, no backend, no installation, no network access at runtime: all CSS, JavaScript and images are embedded in the file. Nothing is stored beyond the running session.
 
-Out of scope: To be decided: what is explicitly excluded.
+Out of scope: calculating the separation or correcting it for the crossing angle. To be decided: what else is explicitly excluded.
 
 ### Source Material (`docs/ProjectDescription/`)
 
@@ -18,32 +18,42 @@ These files are gitignored and exist only locally. The GitHub repo is public: ne
 
 To be decided: which material exists. The folder is empty so far, and there is no Excel version of this trainer.
 
+The Ratecalculator (separate project) is the model for the right side of the screen.
+
 ### Domain Terms
 
-- **RB line**: range bearing line. The student attaches it to an aircraft and measures to the crossing point; it shows the time to that point based on the aircraft's groundspeed
+- **Speed vector**: line ahead of an aircraft along its track, showing where it will be after the set number of minutes at its current groundspeed
+- **Vector length**: set by the student in 1-minute increments
 - **Crossing point**: the point where the tracks of the two aircraft intersect
-- **Separation**: the first result, calculated from the time / speed difference, before the correction for the angle
-- **CPA**: closest point of approach, the separation corrected for the angle at which the tracks intersect
+- **CPA**: closest point of approach, the smallest distance between the two aircraft at the same moment
+- **CPA spots**: the position of each aircraft at that moment. Often not at the vector tips
+- **Measuring tool**: placed between two spots; shows the distance in NM
 
 ### Calculation Rules
 
-1. Time to the crossing point for each aircraft: shown by the RB line, based on the groundspeed
-2. Separation: calculated from the time / speed difference. To be decided: exact rule, and which speed applies if the groundspeeds differ
-3. CPA: separation corrected for the crossing angle. To be decided: correction factors or formula
-4. To be decided: rounding rules, the tolerance for a correct answer, the value ranges for randomisation, and a worked example
+The app uses these to know the correct answer; the student measures instead of calculating.
+
+1. Position of each aircraft after `t` minutes: start position + track direction x groundspeed / 60 x `t`
+2. Time of CPA: the `t` at which the distance between the two positions is smallest
+3. CPA spots: both positions at that `t`. CPA: the distance between them
+4. To be decided: the tolerance for a correct answer, rounding rules, and the value ranges for randomisation
+
+Example: A flies east at 480 kt, 32 NM before the crossing point. B flies north at 420 kt, 35 NM before it. The CPA is 5.3 NM after 4.43 minutes. At the 4-minute mark the distance is 7.0 NM, at the 5-minute mark 8.0 NM.
 
 ### Game Flow
 
 1. **Start Session**: randomise and display the two aircraft, compute the answer without showing it, start the hidden timer
-2. **User measures with the RB lines and answers**: stop the timer, show correct/incorrect and the time used, offer *Show Calculation*, *Continue*, *Finish*
+2. **User sets the vector length, measures and answers**: stop the timer, show correct/incorrect and the time used, offer *Show Solution* (draws the CPA spots and the measurement on the radar), *Continue*, *Finish*
 3. **Continue**: new figures
 4. **Finish**: results page with totals, average times and a possible award, plus *Restart*
 
 To be decided:
 
-- How the RB line is attached and moved, and whether it snaps to the crossing point
-- Whether the aircraft stand still or move
-- What the student enters (CPA only, or separation and CPA) and how (list or typing)
+- What is checked: spots and reading, reading only, or spots only. Recommended: spots and reading, since wrong spots can show the right distance by chance
+- Tolerance. Recommended: within 0.5 NM, revisited after a first test
+- Whether the aircraft stand still or move. Recommended: stand still
+- How the measuring tool is placed, and whether it snaps. Recommended: free placement without snapping, since finding the spot is the exercise
+- Maximum vector length, and the award thresholds
 
 ## Current Project Configuration Status
 
