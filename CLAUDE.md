@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**CrossingCalculation** is a gamified drill trainer for **crossing calculations**. It shows two aircraft at the same flight level whose tracks cross, each with a groundspeed. The student measures to the crossing point with range bearing lines (RB lines), calculates the separation, and corrects it for the crossing angle to get the closest point of approach (CPA).
+**CrossingMeasuring** is a gamified drill trainer for **crossing calculations**. It shows two aircraft at the same flight level whose tracks cross, each with a groundspeed. The student measures to the crossing point with range bearing lines (RB lines), calculates the separation, and corrects it for the crossing angle to get the closest point of approach (CPA).
 
-**Deliverable**: `src/crossingcalculation.html` (still to be created), one standalone HTML file that runs by opening it in a browser. No server, no backend, no installation, no network access at runtime: all CSS, JavaScript and images are embedded in the file. Nothing is stored beyond the running session.
+**Deliverable**: `src/crossingmeasuring.html` (still to be created), one standalone HTML file that runs by opening it in a browser. No server, no backend, no installation, no network access at runtime: all CSS, JavaScript and images are embedded in the file. Nothing is stored beyond the running session.
 
 Out of scope: To be decided: what is explicitly excluded.
 
