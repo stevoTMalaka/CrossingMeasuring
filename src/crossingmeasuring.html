@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<!-- ABOUTME: CrossingMeasuring, a standalone trainer for measuring crossings on a radar map. -->
+<!-- ABOUTME: Holds styles, markup, the DOM-free logic script and the display script in one file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CrossingMeasuring</title>
+<style>
+:root {
+  --outside: #121e19; --airspace: #000; --route: #2a2a2a; --green: #2c681a; --grey: #3c3c3c; --symbol: #6e6e6e;
+  --panel: #1e2630; --border: #3b4754; --text: #e6ebf0; --muted: #9aa7b5; --button: #34475e; --button-hover: #3f5570;
+}
+html, body { height: 100%; margin: 0; overflow: hidden; background: #000; }
+#radar { display: block; width: 100%; height: 100%; }
+#map path, #map circle { fill: none; stroke-width: 1; }
+#map .outside { fill: var(--outside); }
+#map .airspace { fill: var(--airspace); }
+#map .route { stroke: var(--route); }
+#map .green-dashed { stroke: var(--green); stroke-dasharray: 3 3; }
+#map .grey-solid { stroke: var(--grey); }
+#map .grey-dashed { stroke: var(--grey); stroke-dasharray: 9 4 3 4; }
+#map .symbol > * { stroke: var(--symbol); }
+#map .symbol.filled > * { fill: var(--symbol); }
+#names { fill: var(--symbol); font: 12px "Courier New", Courier, monospace; }
+.map-buttons { position: absolute; left: 12px; top: 12px; display: flex; gap: 8px; }
+.map-buttons button { padding: 8px 14px; background: var(--button); color: var(--text); border: 2px solid var(--button); border-radius: 6px; font: 15px Calibri, Carlito, "Segoe UI", "Helvetica Neue", Arial, sans-serif; cursor: pointer; }
+.map-buttons button:enabled:hover { background: var(--button-hover); border-color: var(--button-hover); }
+.map-buttons button:disabled { background: var(--panel); border-color: var(--border); color: var(--muted); cursor: default; }
+</style>
+</head>
+<body>
+<svg id="radar" role="img" aria-label="Radar map"><g id="map"></g></svg>
+<div class="map-buttons">
+  <button type="button" id="toggle-names">Hide names</button>
+  <button type="button" id="toggle-map">Hide map</button>
+</div>
+
+<script id="logic">
+const AirspaceLogic = (() => {
+  'use strict';
+  // Positions are [latitude, longitude] in decimal degrees.
+  const POINTS = [
+    ["ABESI","waypoint",46.1597,9.0428],
+    ["AOSTA","waypoint",45.7964,7.3458],
+    ["ARPUS","waypoint",47.6725,6.6658],
+    ["ATPED","waypoint",46.0753,10.4355],
+    ["BALSI","waypoint",45.4775,5.9608],
+    ["BEGAR","waypoint",47.9083,7.5833],
+    ["BENOT","waypoint",47.0578,7.1728],
+    ["BERSU","waypoint",47.1356,7.9414],
+    ["DESIP","waypoint",45.6458,9.1258],
+    ["DIK","vor",49.8569,6.1394],
+    ["DITON","waypoint",47.3022,8.3333],
+    ["DJL","vor",47.2715,5.1003],
+    ["DKB","vor",49.1394,10.2308],
+    ["ELMEM","waypoint",47.2626,10.6215],
+    ["ELMUR","waypoint",47.1567,8.9075],
+    ["EPL","vor",48.3191,6.0573],
+    ["EVANO","waypoint",45.3375,8.7608],
+    ["FRI","vor",46.7778,7.2243],
+    ["GAMSA","waypoint",47.4083,9.6519],
+    ["GAPDO","waypoint",44.2182,7.0921],
+    ["GERSA","waypoint",47.0394,8.5322],
+    ["GILIR","waypoint",47.0633,6.2392],
+    ["GIRKU","waypoint",46.0514,5.9047],
+    ["GVA","vor",46.2547,6.1352],
+    ["HOC","vor",47.4656,7.6668],
+    ["IRMAR","waypoint",44.8,6.7906],
+    ["KINES","waypoint",45.3304,6.7557],
+    ["KOGAS","waypoint",45.8083,6.3908],
+    ["KORED","waypoint",46.8506,7.4142],
+    ["KOTIT","waypoint",44.6004,5.6915],
+    ["KPT","vor",47.7442,10.3515],
+    ["KRH","vor",48.9913,8.5765],
+    ["KUDIS","waypoint",47.4411,8.9669],
+    ["LERGA","waypoint",45.2083,3.7484],
+    ["LOKTA","waypoint",48.1667,9.1828],
+    ["LTP","vor",45.4907,5.4389],
+    ["LUL","vor",47.6853,6.2947],
+    ["MADEB","waypoint",47.3242,10.2889],
+    ["MEBAK","waypoint",45.7081,4.6489],
+    ["MEDAM","waypoint",45.2644,6.94],
+    ["MILPA","waypoint",46.3025,5.8797],
+    ["MIRGU","waypoint",48.0192,6.6789],
+    ["MOBLO","waypoint",45.8097,6.7228],
+    ["MOKIP","waypoint",46.4298,5.1604],
+    ["MOLUS","waypoint",46.4439,6.6794],
+    ["MOROK","waypoint",47.3967,6.6556],
+    ["MOU","vor",46.7069,3.6319],
+    ["MTL","vor",44.5564,4.7786],
+    ["NATOR","waypoint",48.17,8.3214],
+    ["NINTU","waypoint",46.1472,5.5531],
+    ["ODINA","waypoint",46.1044,8.665],
+    ["OLBEN","waypoint",47.3044,7.6294],
+    ["OMASI","waypoint",45.9061,5.9742],
+    ["OMETO","waypoint",45.7367,8.0428],
+    ["OMG","filled",47.1499,7.3511],
+    ["ORSUD","waypoint",45.9578,7.1817],
+    ["PELAD","waypoint",46.5989,9.7258],
+    ["PENDU","waypoint",47.3489,6.0328],
+    ["PERAK","waypoint",46.0464,6.4097],
+    ["PIMOT","waypoint",45.4765,7.7504],
+    ["POL","airport",47.2916,7.1877],
+    ["RAVED","waypoint",47.7295,9.6131],
+    ["RESIA","waypoint",46.4783,10.0433],
+    ["RETNO","waypoint",44.3776,5.622],
+    ["RIPUS","waypoint",47.2603,8.5],
+    ["RLP","vor",47.9041,5.2474],
+    ["ROMIR","waypoint",47.7131,9.1078],
+    ["SIO","vor",46.2159,7.2896],
+    ["SOPER","waypoint",46.8894,8.9444],
+    ["SRN","vor",45.6469,9.0218],
+    ["TEDGO","waypoint",48.6183,9.2592],
+    ["TONDA","waypoint",45.1092,8.2297],
+    ["TOP","vor",44.9267,7.8609],
+    ["TRA","vor",47.6904,8.4341],
+    ["TUROM","waypoint",46.8419,5.9664],
+    ["VANAS","waypoint",45.4572,6.7469],
+    ["VEDOK","waypoint",47.79,9.1206],
+    ["VEROB","waypoint",45.2956,7.3894],
+    ["VEROX","waypoint",46.7275,6.5733],
+    ["VEVAR","waypoint",44.8,7.0125],
+    ["WDM","airport",46.9997,7.5232],
+    ["WIL","vor",47.1783,7.9054],
+  ];
+  const ROUTES = [
+    ["MIRGU","ARPUS","MOROK","GILIR","TUROM","MILPA","GIRKU","BALSI","KINES","MEDAM","TOP"],
+    ["PENDU","GILIR","MOLUS","ORSUD","AOSTA","PIMOT","TONDA"],
+    ["DJL","TUROM","MOLUS","MOBLO","VANAS","KINES","IRMAR"],
+    ["MOU","MOKIP","MILPA","GVA","PERAK","MOBLO","VEROB","TOP"],
+    ["MEBAK","NINTU","MILPA","VEROX","BENOT","OMG","OLBEN","TRA"],
+    ["MILPA","PERAK","ORSUD","SRN"],
+    ["MILPA","KOGAS","VANAS","MEDAM","VEVAR","GAPDO"],
+    ["LTP","OMASI","MOLUS","FRI"],
+    ["MOLUS","KORED","BERSU","DITON","KUDIS","TRA"],
+    ["AOSTA","OMETO","SRN"],
+    ["RLP","LUL","HOC","DITON","RIPUS","ELMUR"],
+    ["HOC","TRA"],
+    ["EPL","BEGAR","TRA","ROMIR","RAVED","KPT"],
+    ["KRH","NATOR","TRA","RIPUS","GERSA","ODINA","EVANO"],
+    ["NATOR","OLBEN"],
+    ["TRA","TEDGO","LOKTA","VEDOK","ROMIR","KUDIS","ELMUR","SOPER","ABESI","DESIP"],
+    ["KUDIS","GAMSA","MADEB"],
+    ["DITON","WIL","GERSA","SOPER","PELAD","RESIA"],
+  ];
+  const OUTLINE = [
+    [47.9993,7.6228], [47.8437,8.2345], [47.8437,8.2635], [47.8826,8.3576], [47.8826,8.4084], [47.8534,8.5462],
+    [47.8389,8.6984], [47.8827,8.8437], [47.8924,8.9743], [47.9119,9.0616], [47.9216,9.1924], [47.9752,9.5493],
+    [47.7709,9.5814], [47.7125,9.6453], [47.6979,9.645], [47.6006,9.7439], [47.4303,9.8838], [47.3963,9.926],
+    [47.3817,9.9256], [47.3671,9.954], [47.3525,9.9536], [47.2844,10.0234], [47.2649,10.0229], [47.3038,9.6652],
+    [47.3232,9.0268], [47.0993,9.0533], [47.041,9.0741], [47.0264,9.0953], [47.002,9.1664], [46.968,9.2373],
+    [46.6227,10.182], [46.6129,10.1888], [46.6032,10.1035], [46.5837,10.11], [46.5351,10.052], [46.5107,10.0584],
+    [46.4864,10.0436], [46.4475,10.0495], [46.4329,10.0703], [46.4329,10.1409], [46.4086,10.1614], [46.3745,10.1251],
+    [46.3356,10.1169], [46.3015,10.1511], [46.2577,10.1709], [46.2334,10.142], [46.2285,10.0505], [46.2675,10.0515],
+    [46.2918,10.0029], [46.355,9.9976], [46.3745,9.9699], [46.3794,9.9277], [46.3599,9.8356], [46.6128,9.1972],
+    [46.6274,9.1336], [46.1846,9.1989], [46.1603,9.1424], [46.1554,9.044], [46.1018,8.6715], [46.204,8.5593],
+    [46.2624,8.4538], [46.2964,8.4397], [46.35,8.4678], [46.457,8.4677], [46.6905,8.4179], [46.9533,8.3817],
+    [46.9679,8.3389], [46.9922,8.1534], [46.9873,8.132], [46.8559,7.891], [46.8462,7.8556], [46.7148,7.6159],
+    [46.7099,7.5876], [46.7002,7.5878], [46.6904,7.5525], [46.3887,6.9723], [46.3741,6.9657], [46.0627,7.276],
+    [46.0384,7.5148], [45.9898,7.6838], [45.8439,8.3006], [45.8342,8.3007], [45.8049,8.0774], [45.6444,8.0439],
+    [45.4984,7.8022], [45.4594,7.7194], [45.4497,7.7196], [45.4254,7.6644], [45.3962,7.6302], [45.3913,7.6026],
+    [45.3767,7.589], [45.3378,7.4858], [45.2891,7.3968], [45.2745,7.397], [45.2404,7.3563], [45.2015,7.3363],
+    [45.182,7.3091], [45.0506,7.2086], [45.0069,7.2165], [44.7976,7.2006], [44.8024,6.7754], [45.3522,6.537],
+    [45.5906,6.3548], [46.116,5.7166], [46.2327,5.169], [46.2668,5.1599], [46.6755,5.17], [46.6804,5.5882],
+    [46.9383,5.9233], [46.9481,5.9228], [47.0552,6.2318], [47.0455,6.4536], [47.0114,6.4906], [46.8946,6.5591],
+    [46.8898,6.5877], [47.0406,6.8536], [47.1039,6.9874], [47.1136,7.0015], [47.211,7.013], [47.2499,6.9546],
+    [47.2888,6.9534], [47.2985,7.0105], [47.3229,7.017], [47.3375,7.0597], [47.3715,7.0372], [47.3667,7.3534],
+    [47.5613,7.3779], [47.5662,7.4716], [47.5759,7.4858], [47.7803,7.5324], [47.829,7.5678], [47.8825,7.5595],
+    [47.9604,7.6235],
+  ];
+  const LINES = [
+    {"style":"green-dashed","points":[[48.2888,7.6141],[47.9968,7.6265]]},
+    {"style":"green-dashed","points":[[48.2988,9.5595],[47.9728,9.5528]]},
+    {"style":"green-dashed","points":[[47.3397,5.4261],[46.9456,5.9265]]},
+    {"style":"green-dashed","points":[[46.8773,4.435],[46.673,5.1737]]},
+    {"style":"green-dashed","points":[[46.3567,4.4035],[46.2303,5.1656]]},
+    {"style":"green-dashed","points":[[45.6902,5.2121],[46.0163,5.8232]]},
+    {"style":"green-dashed","points":[[47.2625,10.0336],[47.1458,10.5596]]},
+    {"style":"green-dashed","points":[[46.3574,9.839],[46.0948,10.2818]]},
+    {"style":"green-dashed","points":[[45.1454,6.6166],[44.6443,6.4279]]},
+    {"style":"green-dashed","points":[[44.7952,7.211],[44.6006,7.2632]]},
+    {"style":"green-dashed","points":[[47.2085,7.0167],[47.0577,7.1923],[46.8485,7.4323],[46.7074,7.5912]]},
+    {"style":"grey-solid","points":[[47.2572,6.9579],[47.4177,6.7159],[47.6417,8.1381],[47.2185,8.3918],[47.1211,8.3062],[46.9897,8.1498],[46.3814,6.969],[46.5224,6.8165],[46.8776,6.5704],[47.1112,7.0051],[47.2085,7.0167]]},
+    {"style":"grey-dashed","points":[[47.4177,6.7159],[47.6025,6.2405],[47.7583,6.364],[47.5638,7.3815]]},
+    {"style":"grey-solid","points":[[47.0479,6.4714],[47.2425,6.7219],[47.2523,6.9581]]},
+    {"style":"grey-dashed","points":[[45.6319,5.8626],[47.2137,8.9577],[47.2771,10.3782]]},
+    {"style":"grey-dashed","points":[[46.7074,7.5912],[46.5226,7.7994],[46.5275,8.0115],[46.3378,8.2458]]},
+  ];
+  const EARTH_RADIUS_NM = 3440.065;
+  const CENTRE_LATITUDE = 46.9;
+  const CENTRE_LONGITUDE = 8;
+  const START_AREA_NM = { west: -125, east: 112, south: -165, north: 90 };
+  const MIN_NM_PER_PIXEL = 0.02;
+  const MAX_NM_PER_PIXEL = 1;
+  const ZOOM_PER_PIXEL = 1.0015;
+  const MAX_WHEEL_PIXELS = 100;
+  const PIXELS_PER_WHEEL_UNIT = [1, 33, 100]; // indexed by deltaMode: pixels, lines, pages
+
+  const toRadians = (degrees) => degrees * Math.PI / 180;
+  const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
+  const clampScale = (nmPerPixel) => clamp(nmPerPixel, MIN_NM_PER_PIXEL, MAX_NM_PER_PIXEL);
+
+  // Stereographic projection: x in NM east and y in NM north of the centre.
+  function project(latitude, longitude) {
+    const phi = toRadians(latitude);
+    const phi0 = toRadians(CENTRE_LATITUDE);
+    const lambda = toRadians(longitude - CENTRE_LONGITUDE);
+    const k = 2 * EARTH_RADIUS_NM
+      / (1 + Math.sin(phi0) * Math.sin(phi) + Math.cos(phi0) * Math.cos(phi) * Math.cos(lambda));
+    return {
+      x: k * Math.cos(phi) * Math.sin(lambda),
+      y: k * (Math.cos(phi0) * Math.sin(phi) - Math.sin(phi0) * Math.cos(phi) * Math.cos(lambda)),
+    };
+  }
+
+  const distanceNm = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
+  const bearing = (a, b) => (Math.atan2(b.x - a.x, b.y - a.y) * 180 / Math.PI + 360) % 360;
+
+  const projectAll = (corners) => corners.map(([latitude, longitude]) => project(latitude, longitude));
+  const points = POINTS.map(([name, kind, latitude, longitude]) => ({ name, kind, ...project(latitude, longitude) }));
+  const pointByName = (name) => points.find((point) => point.name === name);
+  const routes = ROUTES.map((names) => names.map(pointByName));
+  const outline = projectAll(OUTLINE);
+  const lines = LINES.map((line) => ({ style: line.style, corners: projectAll(line.points) }));
+
+  // A view holds the position in the middle of the screen and the scale; a size is in pixels.
+  function startView(size) {
+    const { west, east, south, north } = START_AREA_NM;
+    const nmPerPixel = Math.max((east - west) / size.width, (north - south) / size.height);
+    return { x: (west + east) / 2, y: (south + north) / 2, nmPerPixel: clampScale(nmPerPixel) };
+  }
+
+  const toScreen = (view, size, position) => ({
+    x: size.width / 2 + (position.x - view.x) / view.nmPerPixel,
+    y: size.height / 2 - (position.y - view.y) / view.nmPerPixel,
+  });
+
+  const toPositionNm = (view, size, pixel) => ({
+    x: view.x + (pixel.x - size.width / 2) * view.nmPerPixel,
+    y: view.y - (pixel.y - size.height / 2) * view.nmPerPixel,
+  });
+
+  // Above 1 zooms out, below 1 zooms in.
+  function zoomFactor(deltaY, deltaMode) {
+    const pixels = deltaY * PIXELS_PER_WHEEL_UNIT[deltaMode];
+    return ZOOM_PER_PIXEL ** clamp(pixels, -MAX_WHEEL_PIXELS, MAX_WHEEL_PIXELS);
+  }
+
+  // Keeps the position under the given pixel in place.
+  function zoomAt(view, size, pixel, factor) {
+    const scaled = { ...view, nmPerPixel: clampScale(view.nmPerPixel * factor) };
+    const before = toPositionNm(view, size, pixel);
+    const after = toPositionNm(scaled, size, pixel);
+    return { ...scaled, x: view.x + before.x - after.x, y: view.y + before.y - after.y };
+  }
+
+  return {
+    points, routes, outline, lines, pointByName, project, distanceNm, bearing,
+    startView, toScreen, toPositionNm, zoomFactor, zoomAt,
+  };
+})();
+</script>
+<script id="display">
+(() => {
+  'use strict';
+  const SYMBOL_SHAPES = {
+    waypoint: '<path d="M0-4L6 3H-6Z"/><path d="M0-1V1"/>',
+    filled: '<path d="M0-4L6 3H-6Z"/>',
+    vor: '<path d="M-5-5H5V5H-5Z"/><circle r="4"/><path d="M0-1V1"/>',
+    airport: '<circle r="6"/><circle r="3"/>',
+  };
+  const L = AirspaceLogic;
+  const radar = document.getElementById('radar');
+  const map = document.getElementById('map');
+  const namesButton = document.getElementById('toggle-names');
+  const mapButton = document.getElementById('toggle-map');
+  const radarSize = () => ({ width: radar.clientWidth, height: radar.clientHeight });
+  let view = L.startView(radarSize());
+  let namesVisible = true;
+  let mapVisible = true;
+
+  function mapMarkup() {
+    const size = radarSize();
+    const at = (position) => {
+      const { x, y } = L.toScreen(view, size, position);
+      return `${x.toFixed(1)} ${y.toFixed(1)}`;
+    };
+    const line = (style, corners, end = '') => `<path class="${style}" d="M${corners.map(at).join('L')}${end}"/>`;
+    const symbol = (point) => `<g class="symbol ${point.kind}" data-name="${point.name}" transform="translate(${at(point)})">${SYMBOL_SHAPES[point.kind]}</g>`;
+    const name = (point) => `<text x="8" y="6" transform="translate(${at(point)})">${point.name}</text>`;
+    return [
+      '<rect class="outside" width="100%" height="100%"/>',
+      line('airspace', L.outline, 'Z'),
+      ...L.routes.map((route) => line('route', route)),
+      ...L.lines.map(({ style, corners }) => line(style, corners)),
+      line('green-dashed', L.outline, 'Z'),
+      ...L.points.map(symbol),
+      namesVisible ? `<g id="names">${L.points.map(name).join('')}</g>` : '',
+    ].join('');
+  }
+
+  function draw() {
+    map.innerHTML = mapVisible ? mapMarkup() : '';
+    namesButton.textContent = namesVisible ? 'Hide names' : 'Show names';
+    namesButton.disabled = !mapVisible;
+    mapButton.textContent = mapVisible ? 'Hide map' : 'Show map';
+  }
+
+  radar.addEventListener('wheel', (event) => {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    const { left, top } = radar.getBoundingClientRect();
+    const pointer = { x: event.clientX - left, y: event.clientY - top };
+    view = L.zoomAt(view, radarSize(), pointer, L.zoomFactor(event.deltaY, event.deltaMode));
+    draw();
+  }, { passive: false }); // otherwise the browser zooms the whole page
+  namesButton.addEventListener('click', () => { namesVisible = !namesVisible; draw(); });
+  mapButton.addEventListener('click', () => { mapVisible = !mapVisible; draw(); });
+  window.addEventListener('resize', draw);
+  draw();
+})();
+</script>
+</body>
+</html>
