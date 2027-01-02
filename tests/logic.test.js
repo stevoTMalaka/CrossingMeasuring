@@ -12,6 +12,9 @@ const { AirspaceLogic: L, TrafficLogic: T } = new Function(`${source}\nreturn { 
 const SIZE = { width: 1400, height: 900 };
 const ZOOM_PIXEL = { x: 300, y: 200 };
 const ZOOM_FACTORS = [0.5, 0.5, 3, 0.7];
+const PAN_FROM = { x: 300, y: 200 };
+const PAN_TO = { x: 1100, y: 750 };
+const PAN_SCALES = [0.02, 0.28333, 1];
 
 function assertNear(actual, expected, tolerance) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} is not within ${tolerance} of ${expected}`);
@@ -89,6 +92,40 @@ test('limits the zoom', () => {
   const view = L.startView(SIZE);
   assert.equal(L.zoomAt(view, SIZE, ZOOM_PIXEL, 1e-6).nmPerPixel, 0.02);
   assert.equal(L.zoomAt(view, SIZE, ZOOM_PIXEL, 1e6).nmPerPixel, 1);
+});
+
+test('moves the map with the pointer', () => {
+  const view = { x: 0, y: 0, nmPerPixel: 0.5 };
+  assert.deepEqual(L.panBy(view, { x: 300, y: 200 }, { x: 400, y: 250 }), { x: -50, y: 25, nmPerPixel: 0.5 });
+});
+
+test('moves the map left and up', () => {
+  const view = { x: 0, y: 0, nmPerPixel: 0.5 };
+  assert.deepEqual(L.panBy(view, { x: 400, y: 250 }, { x: 300, y: 200 }), { x: 50, y: -25, nmPerPixel: 0.5 });
+});
+
+test('leaves the map in place without movement', () => {
+  const view = { x: 0, y: 0, nmPerPixel: 0.5 };
+  assert.deepEqual(L.panBy(view, { x: 300, y: 200 }, { x: 300, y: 200 }), view);
+});
+
+test('keeps the position under the pointer while moving', () => {
+  for (const nmPerPixel of PAN_SCALES) {
+    const view = { ...L.startView(SIZE), nmPerPixel };
+    const before = L.toPositionNm(view, SIZE, PAN_FROM);
+    const after = L.toPositionNm(L.panBy(view, PAN_FROM, PAN_TO), SIZE, PAN_TO);
+    assertNear(after.x, before.x, 1e-9);
+    assertNear(after.y, before.y, 1e-9);
+  }
+});
+
+test('keeps the miles while moving', () => {
+  const ends = [L.pointByName('PENDU'), L.pointByName('ABESI')];
+  for (const nmPerPixel of PAN_SCALES) {
+    const view = L.panBy({ ...L.startView(SIZE), nmPerPixel }, PAN_FROM, PAN_TO);
+    const [a, b] = ends.map((end) => L.toPositionNm(view, SIZE, L.toScreen(view, SIZE, end)));
+    assertNear(L.distanceNm(a, b), L.distanceNm(...ends), 1e-9);
+  }
 });
 
 test('zooms out with the wheel backwards and in with the wheel forwards', () => {
