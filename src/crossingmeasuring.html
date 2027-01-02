@@ -10,6 +10,7 @@
 :root {
   --outside: #121e19; --airspace: #000; --route: #2a2a2a; --green: #2c681a; --grey: #3c3c3c; --symbol: #6e6e6e;
   --panel: #1e2630; --border: #3b4754; --text: #e6ebf0; --muted: #9aa7b5; --button: #34475e; --button-hover: #3f5570;
+  --traffic: #1eff1e; --measure: #fff; --hover: #e0a030; --label-size: 16px;
 }
 html, body { height: 100%; margin: 0; overflow: hidden; background: #000; }
 #radar { display: block; width: 100%; height: 100%; }
@@ -22,18 +23,38 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: #000; }
 #map .grey-dashed { stroke: var(--grey); stroke-dasharray: 9 4 3 4; }
 #map .symbol > * { stroke: var(--symbol); }
 #map .symbol.filled > * { fill: var(--symbol); }
+#traffic { font: 16px "Courier New", Courier, monospace; user-select: none; }
+#traffic path { fill: none; stroke: var(--traffic); stroke-width: 1; }
+#traffic text { fill: var(--traffic); white-space: pre; }
+#traffic .label text { font-size: var(--label-size); }
+#traffic .dot { fill: var(--traffic); }
+#traffic .hit-area { fill: transparent; }
+#traffic .hovered .target path { stroke: var(--hover); }
+#traffic .hovered .dot, #traffic .hovered .callsign { fill: var(--hover); }
+#traffic .measure path { stroke: var(--measure); }
+#traffic .measure text { fill: var(--measure); }
+#traffic .measure .rb-line { stroke-dasharray: 14 7; }
+#traffic .measure .cpa-line { stroke-dasharray: 4 3; }
+#traffic .measure .cross { stroke-width: 2; }
+#traffic .rb-reading:hover text { fill: var(--hover); }
+#traffic .passive { pointer-events: none; }
+#radar.measuring { cursor: none; }
 #names { fill: var(--symbol); font: 12px "Courier New", Courier, monospace; }
 .map-buttons { position: absolute; left: 12px; top: 12px; display: flex; gap: 8px; }
 .map-buttons button { padding: 8px 14px; background: var(--button); color: var(--text); border: 2px solid var(--button); border-radius: 6px; font: 15px Calibri, Carlito, "Segoe UI", "Helvetica Neue", Arial, sans-serif; cursor: pointer; }
 .map-buttons button:enabled:hover { background: var(--button-hover); border-color: var(--button-hover); }
+.map-buttons button[aria-pressed="true"] { border-color: var(--traffic); }
 .map-buttons button:disabled { background: var(--panel); border-color: var(--border); color: var(--muted); cursor: default; }
 </style>
 </head>
 <body>
-<svg id="radar" role="img" aria-label="Radar map"><g id="map"></g></svg>
+<svg id="radar" role="img" aria-label="Radar map"><g id="map"></g><g id="traffic"></g></svg>
 <div class="map-buttons">
   <button type="button" id="toggle-names">Hide names</button>
   <button type="button" id="toggle-map">Hide map</button>
+  <button type="button" id="new-aircraft">New aircraft</button>
+  <button type="button" id="label-size">Label size: M</button>
+  <button type="button" id="toggle-cpa" aria-pressed="false">Minimum Distance</button>
 </div>
 
 <script id="logic">
@@ -260,6 +281,147 @@ const AirspaceLogic = (() => {
     startView, toScreen, toPositionNm, zoomFactor, zoomAt,
   };
 })();
+
+const TrafficLogic = (() => {
+  'use strict';
+  const { outline, distanceNm, bearing } = AirspaceLogic;
+  // Positions are in NM on the map plane. There is no wind, so the heading is also the track.
+  const exampleAircraft = [
+    { callsign: 'FIN608', groundspeed: 439, heading: 44, position: { x: -83.47, y: -56.86 } },
+    { callsign: 'AFR145', groundspeed: 459, heading: 327, position: { x: -31.48, y: -60.51 } },
+  ];
+  const RADAR_UPDATE_SECONDS = 4;
+  const HISTORY_DISTANCES_NM = [1.5, 3, 4.5];
+  const MAX_VECTOR_MINUTES = 15;
+  const LABEL_POSITION_COUNT = 7;
+  const COMPANIES = ['KLM', 'SWR', 'BAW', 'OAW', 'EDW', 'ETH', 'UAL', 'DLH'];
+  const MIN_FLIGHT_NUMBER = 100;
+  const MAX_FLIGHT_NUMBER = 9999;
+  const MIN_GROUNDSPEED = 380;
+  const MAX_GROUNDSPEED = 520;
+  const MIN_CROSSING_ANGLE = 30;
+  const MAX_CROSSING_ANGLE = 150;
+  const MIN_CPA_MINUTES = 4;
+  const MAX_CPA_MINUTES = 8;
+  const MIN_CPA_NM = 2.5;
+  const MAX_CPA_NM = 18;
+  const MINUTES_INSIDE_AFTER_CROSSING = 1;
+  const INSIDE_CHECK_STEP_MINUTES = 0.1;
+
+  const move = (position, velocity, minutes) => ({
+    x: position.x + velocity.x * minutes,
+    y: position.y + velocity.y * minutes,
+  });
+  const difference = (to, from) => ({ x: to.x - from.x, y: to.y - from.y });
+  const cross = (u, v) => u.x * v.y - u.y * v.x;
+  const threeDigits = (number) => String(number).padStart(3, '0');
+
+  // NM per minute, east and north.
+  function velocityOf({ groundspeed, heading }) {
+    const radians = heading * Math.PI / 180;
+    const nmPerMinute = groundspeed / 60;
+    return { x: Math.sin(radians) * nmPerMinute, y: Math.cos(radians) * nmPerMinute };
+  }
+
+  const positionAfter = (aircraft, minutes) => move(aircraft.position, velocityOf(aircraft), minutes);
+  const radarSeconds = (elapsedMs) => Math.floor(elapsedMs / (RADAR_UPDATE_SECONDS * 1000)) * RADAR_UPDATE_SECONDS;
+  const aircraftAt = (aircraft, seconds) => ({ ...aircraft, position: positionAfter(aircraft, seconds / 60) });
+  const historyDots = (aircraft) => HISTORY_DISTANCES_NM
+    .map((distance) => positionAfter(aircraft, -distance / (aircraft.groundspeed / 60)));
+
+  // The wheel forwards gives a negative deltaY and extends the vector.
+  const changeVector = (minutes, deltaY) => Math.min(Math.max(minutes - Math.sign(deltaY), 0), MAX_VECTOR_MINUTES);
+  const labelLines = ({ callsign, groundspeed, heading }) => [`G${groundspeed}`, callsign, `${threeDigits(heading)}°`];
+  const nextLabelPosition = (index) => (index + 1) % LABEL_POSITION_COUNT;
+
+  function formatMinutes(minutes) {
+    const seconds = Math.floor(minutes * 60);
+    return [Math.floor(seconds / 60), seconds % 60].map((part) => String(part).padStart(2, '0')).join(':');
+  }
+
+  // An end is { position, groundspeed }, without groundspeed for a free point.
+  function rbReading(start, end) {
+    const distance = distanceNm(start.position, end.position);
+    const forward = Math.round(bearing(start.position, end.position)) % 360 || 360;
+    const back = (forward + 180) % 360 || 360;
+    const groundspeed = start.groundspeed ?? end.groundspeed;
+    const lines = [`${threeDigits(forward)}°/${threeDigits(back)}°`, distance.toFixed(1)];
+    if (groundspeed !== undefined) lines.push(formatMinutes(distance / groundspeed * 60));
+    return { lines, side: forward >= 180 ? 'left' : 'right' };
+  }
+
+  // Seen from a, b moves in a straight line; the CPA is where that line passes closest.
+  function closestApproach(a, b) {
+    const gap = difference(b.position, a.position);
+    const relative = difference(velocityOf(b), velocityOf(a));
+    const speedSquared = relative.x ** 2 + relative.y ** 2;
+    const minutes = speedSquared === 0
+      ? 0
+      : Math.max(0, -(gap.x * relative.x + gap.y * relative.y) / speedSquared);
+    const positions = [positionAfter(a, minutes), positionAfter(b, minutes)];
+    return { minutes, distance: distanceNm(...positions), positions };
+  }
+
+  // Ray casting: a position is inside if a line to the east crosses the outline an odd number of times.
+  function isInAirspace({ x, y }) {
+    let inside = false;
+    outline.forEach((corner, index) => {
+      const previous = outline.at(index - 1);
+      if ((corner.y > y) === (previous.y > y)) return;
+      const crossingX = corner.x + (previous.x - corner.x) * (y - corner.y) / (previous.y - corner.y);
+      if (x < crossingX) inside = !inside;
+    });
+    return inside;
+  }
+
+  function staysInAirspace(aircraft, minutes) {
+    for (let minute = 0; minute < minutes; minute += INSIDE_CHECK_STEP_MINUTES) {
+      if (!isInAirspace(positionAfter(aircraft, minute))) return false;
+    }
+    return isInAirspace(positionAfter(aircraft, minutes));
+  }
+
+  // Chooses the CPA first and works back to the start positions; undefined if a rule is not met.
+  function tryRandomPair(random) {
+    const between = (min, max) => min + (max - min) * random();
+    const integer = (min, max) => Math.floor(between(min, max + 1));
+    const [a, b] = [0, 1].map(() => ({
+      callsign: COMPANIES[integer(0, COMPANIES.length - 1)] + integer(MIN_FLIGHT_NUMBER, MAX_FLIGHT_NUMBER),
+      groundspeed: integer(MIN_GROUNDSPEED, MAX_GROUNDSPEED),
+      heading: integer(0, 359),
+    }));
+    const turn = Math.abs(a.heading - b.heading);
+    const angle = Math.min(turn, 360 - turn);
+    if (a.callsign === b.callsign || angle < MIN_CROSSING_ANGLE || angle > MAX_CROSSING_ANGLE) return undefined;
+
+    const [va, vb] = [velocityOf(a), velocityOf(b)];
+    const relative = difference(vb, va);
+    const minutes = between(MIN_CPA_MINUTES, MAX_CPA_MINUTES);
+    const offset = between(MIN_CPA_NM, MAX_CPA_NM) * (random() < 0.5 ? -1 : 1) / Math.hypot(relative.x, relative.y);
+    const [xs, ys] = [outline.map(({ x }) => x), outline.map(({ y }) => y)];
+    const spotA = { x: between(Math.min(...xs), Math.max(...xs)), y: between(Math.min(...ys), Math.max(...ys)) };
+    const spotB = { x: spotA.x + offset * relative.y, y: spotA.y - offset * relative.x };
+    a.position = move(spotA, va, -minutes);
+    b.position = move(spotB, vb, -minutes);
+
+    const gap = difference(b.position, a.position);
+    const minutesToCrossing = [cross(gap, vb) / cross(va, vb), cross(gap, va) / cross(va, vb)];
+    const followsRules = [a, b].every((aircraft, index) => minutesToCrossing[index] > 0
+      && staysInAirspace(aircraft, Math.max(minutes, minutesToCrossing[index]) + MINUTES_INSIDE_AFTER_CROSSING));
+    return followsRules ? [a, b] : undefined;
+  }
+
+  function randomPair(random = Math.random) {
+    let pair;
+    while (!pair) pair = tryRandomPair(random);
+    return pair;
+  }
+
+  return {
+    exampleAircraft, positionAfter, radarSeconds, aircraftAt, historyDots, changeVector, labelLines,
+    nextLabelPosition, rbReading, closestApproach, isInAirspace, randomPair,
+  };
+})();
 </script>
 <script id="display">
 (() => {
@@ -270,15 +432,45 @@ const AirspaceLogic = (() => {
     vor: '<path d="M-5-5H5V5H-5Z"/><circle r="4"/><path d="M0-1V1"/>',
     airport: '<circle r="6"/><circle r="3"/>',
   };
+  // Ends of the leader line, clockwise from east, in pixels from the target.
+  const LEADER_ENDS = [[46, 0], [31, 31], [8, 46], [-31, 31], [-31, -31], [8, -46], [31, -31]];
+  const LABEL_SIZES = [{ name: 'S', pixels: 13 }, { name: 'M', pixels: 16 }, { name: 'L', pixels: 20 }];
+  const TARGET_RADIUS = 7; // centre to corner of the diamond
+  const LABEL_GAP = 5;
+  const LABEL_LINE_HEIGHT = 1.15;
+  const READING_SIZE = 16;
+  const READING_LINE_HEIGHT = 1.25;
+  const READING_GAP = 12;
+  const CHARACTER_WIDTH = 0.6; // of the font size, for Courier New
+  const HOVER_LINE_NM = 500;
+  const CLOCK_CHECK_MS = 250;
+  const LEFT_BUTTON = 0;
+  const MIDDLE_BUTTON = 1;
   const L = AirspaceLogic;
+  const T = TrafficLogic;
   const radar = document.getElementById('radar');
   const map = document.getElementById('map');
   const namesButton = document.getElementById('toggle-names');
   const mapButton = document.getElementById('toggle-map');
+  const traffic = document.getElementById('traffic');
+  const labelSizeButton = document.getElementById('label-size');
+  const cpaButton = document.getElementById('toggle-cpa');
   const radarSize = () => ({ width: radar.clientWidth, height: radar.clientHeight });
   let view = L.startView(radarSize());
   let namesVisible = true;
   let mapVisible = true;
+  let startAircraft = T.exampleAircraft;
+  let startedAt = performance.now();
+  let drawnSeconds = 0;
+  let vectorMinutes = 0;
+  let labelPositions = [0, 0]; // one index into LEADER_ENDS per aircraft
+  let labelSizeIndex = 1;
+  let cpaVisible = false;
+  let hoveredCallsign = null;
+  let pointer = { x: 0, y: 0 };
+  // An RB end is { callsign } or { position }. The tool is null, {} while the cross is shown, or { start }.
+  let rbLines = [];
+  let rbTool = null;
 
   function mapMarkup() {
     const size = radarSize();
@@ -305,19 +497,189 @@ const AirspaceLogic = (() => {
     namesButton.textContent = namesVisible ? 'Hide names' : 'Show names';
     namesButton.disabled = !mapVisible;
     mapButton.textContent = mapVisible ? 'Hide map' : 'Show map';
+    drawTraffic();
+  }
+
+  const currentAircraft = () => startAircraft.map((aircraft) => T.aircraftAt(aircraft, drawnSeconds));
+  const textLines = (lines, x, y, lineHeight) => lines
+    .map(({ text, style = '' }, index) => `<text class="${style}" x="${x}" y="${y + index * lineHeight}">${text}</text>`).join('');
+  const hitArea = (x, y, width, height) => `<rect class="hit-area" x="${x}" y="${y}" width="${width}" height="${height}"/>`;
+  const textWidth = (lines, fontSize) => Math.max(...lines.map((line) => line.length)) * CHARACTER_WIDTH * fontSize;
+
+  function labelMarkup(aircraft, position) {
+    const [endX, endY] = LEADER_ENDS[position];
+    const lines = T.labelLines(aircraft);
+    const fontSize = LABEL_SIZES[labelSizeIndex].pixels;
+    const lineHeight = fontSize * LABEL_LINE_HEIGHT;
+    const [width, height] = [textWidth(lines, fontSize), lines.length * lineHeight];
+    const x = endX < 0 ? endX - LABEL_GAP - width : endX + LABEL_GAP;
+    const y = endY - height / 2;
+    const texts = lines.map((text) => ({ text, style: text === aircraft.callsign ? 'callsign' : '' }));
+    const length = Math.hypot(endX, endY);
+    return `<path class="passive" d="M${TARGET_RADIUS * endX / length} ${TARGET_RADIUS * endY / length}L${endX} ${endY}"/>`
+      + `<g class="label">${hitArea(x, y, width, height)}${textLines(texts, x, y + fontSize * 0.9, lineHeight)}</g>`;
+  }
+
+  const aircraftGroup = ({ callsign }, content) => `<g class="aircraft${callsign === hoveredCallsign ? ' hovered' : ''}" data-callsign="${callsign}">${content}</g>`;
+
+  function aircraftMarkup(aircraft, labelPosition, at) {
+    const hovered = aircraft.callsign === hoveredCallsign;
+    const lineAhead = (position, style) => `<g class="${style} passive"><path d="M${at(aircraft.position)}L${at(position)}"/></g>`;
+    return aircraftGroup(aircraft, [
+      hovered ? lineAhead(T.positionAfter(aircraft, HOVER_LINE_NM / (aircraft.groundspeed / 60)), 'measure') : '',
+      vectorMinutes > 0 ? lineAhead(T.positionAfter(aircraft, vectorMinutes), 'vector') : '',
+      ...T.historyDots(aircraft).map((dot) => `<rect class="dot passive" x="-1" y="-1" width="2" height="2" transform="translate(${at(dot)})"/>`),
+      `<g transform="translate(${at(aircraft.position)})">${labelMarkup(aircraft, labelPosition)}</g>`,
+    ].join(''));
+  }
+
+  const targetMarkup = (aircraft, at) => aircraftGroup(aircraft, `<g class="target" transform="translate(${at(aircraft.position)})">`
+    + `<circle class="hit-area" r="10"/><path d="M0-${TARGET_RADIUS}L${TARGET_RADIUS} 0L0 ${TARGET_RADIUS}L-${TARGET_RADIUS} 0Z"/>`
+    + '<rect class="dot" x="-1" y="-1" width="2" height="2"/></g>');
+
+  function rbMarkup(start, end, index, at) {
+    const { lines, side } = T.rbReading(start, end);
+    const width = textWidth(lines, READING_SIZE);
+    const lineHeight = READING_SIZE * READING_LINE_HEIGHT;
+    const x = side === 'left' ? -READING_GAP - width : READING_GAP;
+    const top = -READING_SIZE / 2;
+    return `<path class="rb-line passive" d="M${at(start.position)}L${at(end.position)}"/>`
+      + `<g class="rb-reading${index === null ? ' passive' : ''}" data-rb-index="${index}" transform="translate(${at(end.position)})">`
+      + hitArea(x, top, width, lines.length * lineHeight)
+      + `${textLines(lines.map((text) => ({ text })), x, top + READING_SIZE * 0.9, lineHeight)}</g>`;
+  }
+
+  function cpaMarkup(pair, at) {
+    const { distance, positions } = T.closestApproach(...pair);
+    const lower = positions[0].y < positions[1].y ? positions[0] : positions[1];
+    const triangle = (position) => `<path d="M0-5L5 4H-5Z" transform="translate(${at(position)})"/>`;
+    return `<g class="passive"><path class="cpa-line" d="M${positions.map(at).join('L')}"/>${positions.map(triangle).join('')}`
+      + `<text text-anchor="middle" y="24" transform="translate(${at(lower)})">${distance.toFixed(1)}</text></g>`;
+  }
+
+  function drawTraffic() {
+    const size = radarSize();
+    const at = (position) => {
+      const { x, y } = L.toScreen(view, size, position);
+      return `${x.toFixed(1)} ${y.toFixed(1)}`;
+    };
+    const pair = currentAircraft();
+    const resolve = (end) => (end.callsign ? pair.find(({ callsign }) => callsign === end.callsign) : end);
+    const pointerEnd = { position: L.toPositionNm(view, size, pointer) };
+    traffic.innerHTML = [
+      ...pair.map((aircraft, index) => aircraftMarkup(aircraft, labelPositions[index], at)),
+      '<g class="measure">',
+      cpaVisible ? cpaMarkup(pair, at) : '',
+      ...rbLines.map(({ start, end }, index) => rbMarkup(resolve(start), resolve(end), index, at)),
+      rbTool?.start ? rbMarkup(resolve(rbTool.start), pointerEnd, null, at) : '',
+      '</g>',
+      ...pair.map((aircraft) => targetMarkup(aircraft, at)), // last, so that no label or reading covers a target
+      '<g class="measure">',
+      rbTool ? `<path class="cross passive" d="M-12 0H12M0-12V12" transform="translate(${pointer.x} ${pointer.y})"/>` : '',
+      '</g>',
+    ].join('');
+    traffic.style.setProperty('--label-size', `${LABEL_SIZES[labelSizeIndex].pixels}px`);
+    radar.classList.toggle('measuring', rbTool !== null);
+    labelSizeButton.textContent = `Label size: ${LABEL_SIZES[labelSizeIndex].name}`;
+    cpaButton.setAttribute('aria-pressed', String(cpaVisible));
+  }
+
+  const callsignAt = (element) => element.closest('[data-callsign]')?.dataset.callsign ?? null;
+  const targetCallsignAt = (element) => (element.closest('.target') ? callsignAt(element) : null);
+
+  function rbEndAt(element) {
+    const callsign = targetCallsignAt(element);
+    return callsign ? { callsign } : { position: L.toPositionNm(view, radarSize(), pointer) };
+  }
+
+  function pressLeft(element) {
+    if (rbTool) {
+      if (!rbTool.start) rbTool = { start: rbEndAt(element) };
+      return;
+    }
+    const callsign = targetCallsignAt(element);
+    labelPositions = labelPositions.map((position, index) => (
+      startAircraft[index].callsign === callsign ? T.nextLabelPosition(position) : position));
+  }
+
+  function pressMiddle(element) {
+    if (rbTool) {
+      if (!rbTool.start) return;
+      rbLines.push({ start: rbTool.start, end: rbEndAt(element) });
+      rbTool = null;
+      return;
+    }
+    const reading = element.closest('.rb-reading');
+    if (reading) rbLines.splice(Number(reading.dataset.rbIndex), 1);
+  }
+
+  function showNewAircraft() {
+    startAircraft = T.randomPair();
+    startedAt = performance.now();
+    drawnSeconds = 0;
+    vectorMinutes = 0;
+    labelPositions = [0, 0];
+    hoveredCallsign = null;
+    rbLines = [];
+    rbTool = null;
+    drawTraffic();
+  }
+
+  // Calculated from the elapsed time, because browsers slow down the timers of inactive tabs.
+  function checkClock() {
+    const seconds = T.radarSeconds(performance.now() - startedAt);
+    if (seconds === drawnSeconds) return;
+    drawnSeconds = seconds;
+    drawTraffic();
+  }
+
+  function updatePointer(event) {
+    const { left, top } = radar.getBoundingClientRect();
+    pointer = { x: event.clientX - left, y: event.clientY - top };
   }
 
   radar.addEventListener('wheel', (event) => {
-    if (!event.ctrlKey) return;
     event.preventDefault();
-    const { left, top } = radar.getBoundingClientRect();
-    const pointer = { x: event.clientX - left, y: event.clientY - top };
+    updatePointer(event);
+    if (!event.ctrlKey) {
+      vectorMinutes = T.changeVector(vectorMinutes, event.deltaY);
+      drawTraffic();
+      return;
+    }
     view = L.zoomAt(view, radarSize(), pointer, L.zoomFactor(event.deltaY, event.deltaMode));
     draw();
   }, { passive: false }); // otherwise the browser zooms the whole page
   namesButton.addEventListener('click', () => { namesVisible = !namesVisible; draw(); });
   mapButton.addEventListener('click', () => { mapVisible = !mapVisible; draw(); });
+  // mousedown instead of click: a redraw between press and release would swallow the click.
+  radar.addEventListener('mousedown', (event) => {
+    updatePointer(event);
+    if (event.button === LEFT_BUTTON) pressLeft(event.target);
+    if (event.button === MIDDLE_BUTTON) {
+      event.preventDefault(); // otherwise Windows starts to autoscroll
+      pressMiddle(event.target);
+    }
+    drawTraffic();
+  });
+  window.addEventListener('mousemove', (event) => {
+    updatePointer(event);
+    const callsign = callsignAt(event.target);
+    if (callsign === hoveredCallsign && !rbTool) return;
+    hoveredCallsign = callsign;
+    drawTraffic();
+  });
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'F2') return;
+    event.preventDefault();
+    if (event.repeat) return;
+    rbTool = rbTool ? null : {};
+    drawTraffic();
+  });
+  document.getElementById('new-aircraft').addEventListener('click', showNewAircraft);
+  labelSizeButton.addEventListener('click', () => { labelSizeIndex = (labelSizeIndex + 1) % LABEL_SIZES.length; drawTraffic(); });
+  cpaButton.addEventListener('click', () => { cpaVisible = !cpaVisible; drawTraffic(); });
   window.addEventListener('resize', draw);
+  setInterval(checkClock, CLOCK_CHECK_MS);
   draw();
 })();
 </script>

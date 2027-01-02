@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **CrossingMeasuring** is a gamified drill trainer for **measuring crossings**. The left side of the screen shows a simplified radar picture with two aircraft at the same flight level whose tracks cross, each with a groundspeed and a speed vector. The student sets the vector length, finds the spots on both vectors where the aircraft are closest to each other, measures between them and reads the closest point of approach (CPA). The right side holds the session controls, feedback and gamification, similar to the Ratecalculator.
 
-**Deliverable**: `src/crossingmeasuring.html` (still to be created), one standalone HTML file that runs by opening it in a browser. No server, no backend, no installation, no network access at runtime: all CSS, JavaScript and images are embedded in the file. Nothing is stored beyond the running session.
+**Deliverable**: `src/crossingmeasuring.html`, one standalone HTML file that runs by opening it in a browser. No server, no backend, no installation, no network access at runtime: all CSS, JavaScript and images are embedded in the file. Nothing is stored beyond the running session.
 
 Out of scope: calculating the separation or correcting it for the crossing angle. To be decided: what else is explicitly excluded.
 
@@ -16,7 +16,7 @@ Files in this folder are the specification. Consult the relevant one before impl
 
 These files are gitignored and exist only locally. The GitHub repo is public: never commit them.
 
-To be decided: which material exists. The folder is empty so far, and there is no Excel version of this trainer.
+One subfolder per issue, named after the issue number (for example `No1_CreateRadarSideInterface/`). There is no Excel version of this trainer.
 
 The Ratecalculator (separate project) is the model for the right side of the screen.
 
@@ -47,13 +47,13 @@ Example: A flies east at 480 kt, 32 NM before the crossing point. B flies north 
 3. **Continue**: new figures
 4. **Finish**: results page with totals, average times and a possible award, plus *Restart*
 
+Decided in issue #1: the aircraft move, updating every 4 seconds, and the vector length goes up to 15 minutes. The measuring tool (RB-Line) is placed freely (F2, left click, middle click) and attaches only to aircraft.
+
 To be decided:
 
 - What is checked: spots and reading, reading only, or spots only. Recommended: spots and reading, since wrong spots can show the right distance by chance
 - Tolerance. Recommended: within 0.5 NM, revisited after a first test
-- Whether the aircraft stand still or move. Recommended: stand still
-- How the measuring tool is placed, and whether it snaps. Recommended: free placement without snapping, since finding the spot is the exercise
-- Maximum vector length, and the award thresholds
+- The award thresholds
 
 ## Current Project Configuration Status
 
@@ -156,7 +156,7 @@ Follow "Investigation & Problem-Solving Discipline" below. When a bug turns out 
 - Tests must comprehensively cover functionality
 - Check calculation results against the rules in `docs/ProjectDescription/` and `docs/ADR/`, including rounding boundaries
 - Run `node --test` from the repo root (no dependencies to install)
-- `tests/logic.test.js` (still to be created) extracts `<script id="logic">` from the HTML file by path and regex: keep that tag exactly as it is, and update the path if the file moves
+- `tests/logic.test.js` extracts `<script id="logic">` from the HTML file by path and regex: keep that tag exactly as it is, and update the path if the file moves
 
 ### Investigation & Problem-Solving Discipline
 
